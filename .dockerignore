@@ -1,0 +1,12 @@
+.git
+.next
+node_modules
+backend/.venv
+backend/.test-data
+backend/__pycache__
+backend/**/*.pyc
+frontend/.next
+frontend/node_modules
+storage
+*.db
+*.log

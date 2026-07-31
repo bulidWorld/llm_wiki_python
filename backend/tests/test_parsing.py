@@ -1,5 +1,13 @@
-from fastapi.testclient import TestClient
+from pathlib import Path
 
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from app.parsers.base import ParsedPage
+from app.core.errors import AppError
+from app.core.config import Settings
+from app.parsers.pdf_parser import PdfParser
 from tests.test_sources import create_project
 
 
@@ -41,3 +49,57 @@ def test_parse_missing_document_returns_404(client: TestClient) -> None:
     assert response.status_code == 404
     assert response.json()["code"] == "PARSED_DOCUMENT_NOT_FOUND"
 
+
+def test_pdf_parser_requires_remote_api_url() -> None:
+    parser = PdfParser(settings=Settings(pdf_parser_api_url=None))
+
+    with pytest.raises(AppError) as exc:
+        parser.parse(path=Path(__file__), original_filename="scan.pdf")
+    assert exc.value.message == "PDF 解析接口未配置"
+
+
+def test_pdf_parser_calls_remote_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.headers["authorization"] == "Bearer test-key"
+        body = request.read()
+        assert b'name="file"' in body
+        assert b"scan.pdf" in body
+        return httpx.Response(
+            200,
+            json={
+                "title": "Remote PDF",
+                "markdown": "# Remote PDF\n\nParsed from remote service",
+                "pages": [{"page_no": 1, "text": "Parsed from remote service"}],
+                "metadata": {"engine": "remote-ocr"},
+                "parser": "remote-docling",
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "app.parsers.pdf_parser.httpx.Client",
+        lambda *args, **kwargs: real_client(transport=transport),
+    )
+    parser = PdfParser(
+        settings=Settings(
+            pdf_parser_api_url="https://parser.example.test/parse",
+            pdf_parser_api_key="test-key",
+        )
+    )
+
+    parsed = parser.parse(path=Path(__file__), original_filename="scan.pdf")
+
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://parser.example.test/parse"
+    assert parsed.parser == "remote-docling"
+    assert parsed.title == "Remote PDF"
+    assert parsed.text == "Remote PDF\nParsed from remote service"
+    assert "Parsed from remote service" in parsed.markdown
+    assert parsed.pages == [ParsedPage(page_no=1, text="Parsed from remote service")]
+    assert parsed.metadata["engine"] == "remote-ocr"

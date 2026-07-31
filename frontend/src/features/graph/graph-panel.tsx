@@ -1,8 +1,9 @@
 "use client";
 
+import * as d3 from "d3";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, GitFork, Network, RefreshCw, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getGraphNeighbors, getProjectGraph, rebuildProjectGraph } from "./api";
 import { GraphEdge, GraphNode } from "./types";
 
@@ -74,11 +75,10 @@ export function GraphPanel({
           : null;
 
   return (
-    <section className="overflow-hidden rounded border border-[#d8e0e7] bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7ee] px-4 py-3">
+    <section className="min-h-full overflow-hidden bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7ee] px-5 py-4">
         <div>
-          <h3 className="text-sm font-semibold text-[#0d1720]">知识图谱</h3>
-          <p className="mt-0.5 text-xs text-[#66768a]">查看 Wiki、资料和链接关系的结构化图数据。</p>
+          <h3 className="text-base font-semibold text-[#0d1720]">知识图谱</h3>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -261,78 +261,200 @@ function GraphCanvas({
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
 }) {
-  const layout = useMemo(() => layoutNodes(nodes), [nodes]);
-  const visibleNodeIds = new Set(nodes.map((node) => node.id));
-  const selectedNeighborIds = new Set(
-    edges
-      .filter((edge) => edge.source_node_id === selectedNodeId || edge.target_node_id === selectedNodeId)
-      .flatMap((edge) => [edge.source_node_id, edge.target_node_id]),
-  );
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
-  if (nodes.length === 0) {
-    return <div className="flex min-h-[360px] items-center justify-center text-sm text-[#66768a]">没有匹配节点。</div>;
-  }
+  useEffect(() => {
+    const svgElement = svgRef.current;
+    const container = containerRef.current;
+    if (!svgElement || !container || nodes.length === 0) {
+      return;
+    }
+
+    const width = Math.max(container.clientWidth, 720);
+    const height = 520;
+    const nodeIds = new Set(nodes.map((node) => node.id));
+    const graphLinks = edges
+      .filter((edge) => nodeIds.has(edge.source_node_id) && nodeIds.has(edge.target_node_id))
+      .map((edge) => ({
+        ...edge,
+        source: edge.source_node_id,
+        target: edge.target_node_id,
+      }));
+    const graphNodes: ForceNode[] = nodes.map((node) => ({
+      ...node,
+      radius: nodeRadius(node),
+    }));
+    const selectedNeighborIds = new Set(
+      graphLinks
+        .filter((edge) => edge.source_node_id === selectedNodeId || edge.target_node_id === selectedNodeId)
+        .flatMap((edge) => [edge.source_node_id, edge.target_node_id]),
+    );
+
+    const svg = d3.select(svgElement);
+    svg.selectAll("*").remove();
+    svg.attr("viewBox", `0 0 ${width} ${height}`).attr("preserveAspectRatio", "xMidYMid meet");
+
+    const defs = svg.append("defs");
+    defs
+      .append("filter")
+      .attr("id", "graph-node-shadow")
+      .attr("x", "-40%")
+      .attr("y", "-40%")
+      .attr("width", "180%")
+      .attr("height", "180%")
+      .append("feDropShadow")
+      .attr("dx", 0)
+      .attr("dy", 4)
+      .attr("stdDeviation", 4)
+      .attr("flood-color", "#0f172a")
+      .attr("flood-opacity", 0.16);
+
+    const zoomLayer = svg.append("g");
+    const linkLayer = zoomLayer.append("g").attr("stroke-linecap", "round");
+    const nodeLayer = zoomLayer.append("g");
+    const labelLayer = zoomLayer.append("g");
+
+    svg
+      .append("rect")
+      .attr("width", width)
+      .attr("height", height)
+      .attr("fill", "transparent")
+      .lower();
+
+    const zoom = d3
+      .zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.35, 2.5])
+      .on("zoom", (event) => {
+        zoomLayer.attr("transform", event.transform.toString());
+      });
+    svg.call(zoom);
+
+    const link = linkLayer
+      .selectAll<SVGLineElement, ForceLink>("line")
+      .data(graphLinks, (edge) => edge.id)
+      .join("line")
+      .attr("stroke", (edge) => linkColor(edge, selectedNodeId))
+      .attr("stroke-opacity", (edge) => linkOpacity(edge, selectedNodeId))
+      .attr("stroke-width", (edge) => Math.min(1.3 + edge.weight / 2.5, 4.5));
+
+    const nodeGroup = nodeLayer
+      .selectAll<SVGGElement, ForceNode>("g")
+      .data(graphNodes, (node) => node.id)
+      .join("g")
+      .attr("class", "cursor-grab")
+      .on("click", (_event, node) => onSelectNode(node.id));
+
+    nodeGroup
+      .append("circle")
+      .attr("r", (node) => node.radius + 7)
+      .attr("fill", (node) => nodeHaloColor(node, selectedNodeId, selectedNeighborIds))
+      .attr("opacity", (node) => nodeHaloOpacity(node, selectedNodeId, selectedNeighborIds));
+
+    nodeGroup
+      .append("circle")
+      .attr("r", (node) => node.radius)
+      .attr("fill", (node) => nodeColor(node))
+      .attr("stroke", (node) => (node.id === selectedNodeId ? "#0d1720" : "#ffffff"))
+      .attr("stroke-width", (node) => (node.id === selectedNodeId ? 3 : 2))
+      .attr("filter", "url(#graph-node-shadow)")
+      .attr("opacity", (node) => nodeOpacity(node, selectedNodeId, selectedNeighborIds));
+
+    nodeGroup
+      .append("text")
+      .attr("fill", "#ffffff")
+      .attr("font-size", 10)
+      .attr("font-weight", 700)
+      .attr("text-anchor", "middle")
+      .attr("dominant-baseline", "central")
+      .attr("pointer-events", "none")
+      .text((node) => nodeInitial(node));
+
+    const labels = labelLayer
+      .selectAll<SVGTextElement, ForceNode>("text")
+      .data(graphNodes, (node) => node.id)
+      .join("text")
+      .attr("fill", (node) => (node.id === selectedNodeId ? "#0d1720" : "#334155"))
+      .attr("font-size", 11)
+      .attr("font-weight", (node) => (node.id === selectedNodeId ? 700 : 500))
+      .attr("text-anchor", "middle")
+      .attr("paint-order", "stroke")
+      .attr("stroke", "#f8fafb")
+      .attr("stroke-width", 4)
+      .attr("stroke-linejoin", "round")
+      .attr("pointer-events", "none")
+      .attr("opacity", (node) => nodeOpacity(node, selectedNodeId, selectedNeighborIds))
+      .text((node) => truncateLabel(node.label));
+
+    const simulation = d3
+      .forceSimulation<ForceNode>(graphNodes)
+      .force(
+        "link",
+        d3
+          .forceLink<ForceNode, ForceLink>(graphLinks)
+          .id((node) => node.id)
+          .distance((edge) => Math.max(82, 170 - edge.weight * 18))
+          .strength((edge) => Math.min(0.22 + edge.weight / 10, 0.78)),
+      )
+      .force("charge", d3.forceManyBody<ForceNode>().strength(-360))
+      .force("center", d3.forceCenter(width / 2, height / 2))
+      .force("collision", d3.forceCollide<ForceNode>().radius((node) => node.radius + 34).strength(0.9))
+      .force("x", d3.forceX<ForceNode>(width / 2).strength(0.04))
+      .force("y", d3.forceY<ForceNode>(height / 2).strength(0.05));
+
+    const drag = d3
+      .drag<SVGGElement, ForceNode>()
+      .on("start", (event, node) => {
+        if (!event.active) {
+          simulation.alphaTarget(0.3).restart();
+        }
+        node.fx = node.x;
+        node.fy = node.y;
+      })
+      .on("drag", (event, node) => {
+        node.fx = event.x;
+        node.fy = event.y;
+      })
+      .on("end", (event, node) => {
+        if (!event.active) {
+          simulation.alphaTarget(0);
+        }
+        node.fx = null;
+        node.fy = null;
+      });
+    nodeGroup.call(drag);
+
+    simulation.on("tick", () => {
+      link
+        .attr("x1", (edge) => linkSource(edge).x ?? width / 2)
+        .attr("y1", (edge) => linkSource(edge).y ?? height / 2)
+        .attr("x2", (edge) => linkTarget(edge).x ?? width / 2)
+        .attr("y2", (edge) => linkTarget(edge).y ?? height / 2);
+
+      nodeGroup.attr("transform", (node) => `translate(${node.x ?? width / 2},${node.y ?? height / 2})`);
+      labels
+        .attr("x", (node) => node.x ?? width / 2)
+        .attr("y", (node) => (node.y ?? height / 2) + node.radius + 18);
+    });
+
+    return () => {
+      simulation.stop();
+      svg.on(".zoom", null);
+    };
+  }, [edges, nodes, onSelectNode, selectedNodeId]);
 
   return (
-    <div className="min-h-[420px] overflow-hidden bg-[#f8fafb]">
-      <svg className="h-[420px] w-full" role="img" viewBox="0 0 900 420">
-        <rect fill="#f8fafb" height="420" width="900" />
-        {edges
-          .filter((edge) => visibleNodeIds.has(edge.source_node_id) && visibleNodeIds.has(edge.target_node_id))
-          .map((edge) => {
-            const source = layout.get(edge.source_node_id);
-            const target = layout.get(edge.target_node_id);
-            if (!source || !target) {
-              return null;
-            }
-            const related = edge.source_node_id === selectedNodeId || edge.target_node_id === selectedNodeId;
-            return (
-              <line
-                key={edge.id}
-                stroke={related ? "#0f766e" : "#cbd5e1"}
-                strokeOpacity={related ? 0.9 : 0.55}
-                strokeWidth={Math.min(1.5 + edge.weight / 4, 5)}
-                x1={source.x}
-                x2={target.x}
-                y1={source.y}
-                y2={target.y}
-              />
-            );
-          })}
-        {nodes.map((node) => {
-          const point = layout.get(node.id);
-          if (!point) {
-            return null;
-          }
-          const selected = node.id === selectedNodeId;
-          const dim = selectedNodeId && !selected && !selectedNeighborIds.has(node.id);
-          return (
-            <g
-              className="cursor-pointer"
-              key={node.id}
-              opacity={dim ? 0.28 : 1}
-              onClick={() => onSelectNode(node.id)}
-            >
-              <circle
-                cx={point.x}
-                cy={point.y}
-                fill={communityColor(node.node_metadata?.community_id)}
-                r={selected ? 16 : node.node_type === "source" ? 11 : 13}
-                stroke={selected ? "#0d1720" : "#ffffff"}
-                strokeWidth={selected ? 3 : 2}
-              />
-              <text
-                fill="#0d1720"
-                fontSize="11"
-                textAnchor="middle"
-                x={point.x}
-                y={point.y + 27}
-              >
-                {truncateLabel(node.label)}
-              </text>
-            </g>
-          );
-        })}
+    <div ref={containerRef} className="min-h-[520px] overflow-hidden bg-[#f8fafb]">
+      {nodes.length === 0 ? (
+        <div className="flex min-h-[520px] items-center justify-center text-sm text-[#66768a]">没有匹配节点。</div>
+      ) : null}
+      <svg
+        ref={svgRef}
+        className={`h-[520px] w-full touch-none ${nodes.length === 0 ? "hidden" : "block"}`}
+        role="img"
+        aria-label="知识图谱力导向图"
+      >
+        <title>知识图谱力导向图</title>
       </svg>
     </div>
   );
@@ -375,32 +497,94 @@ function filterGraph(
   return { nodes: filteredNodes, edges: filteredEdges };
 }
 
-function layoutNodes(nodes: GraphNode[]) {
-  const centerX = 450;
-  const centerY = 205;
-  const radius = Math.max(80, Math.min(165, 46 + nodes.length * 8));
-  const byCommunity = new Map<string, GraphNode[]>();
-  for (const node of nodes) {
-    const key = String(node.node_metadata?.community_id ?? "none");
-    byCommunity.set(key, [...(byCommunity.get(key) ?? []), node]);
-  }
+type ForceNode = GraphNode &
+  d3.SimulationNodeDatum & {
+    radius: number;
+  };
 
-  const layout = new Map<string, { x: number; y: number }>();
-  const communities = Array.from(byCommunity.entries());
-  communities.forEach(([, communityNodes], communityIndex) => {
-    const communityAngle = (Math.PI * 2 * communityIndex) / Math.max(communities.length, 1);
-    const communityCenterX = centerX + Math.cos(communityAngle) * Math.min(radius * 0.5, 90);
-    const communityCenterY = centerY + Math.sin(communityAngle) * Math.min(radius * 0.35, 65);
-    const localRadius = Math.max(34, Math.min(86, 24 + communityNodes.length * 7));
-    communityNodes.forEach((node, index) => {
-      const angle = (Math.PI * 2 * index) / Math.max(communityNodes.length, 1) + communityAngle / 3;
-      layout.set(node.id, {
-        x: communityCenterX + Math.cos(angle) * localRadius,
-        y: communityCenterY + Math.sin(angle) * localRadius,
-      });
-    });
-  });
-  return layout;
+type ForceLink = GraphEdge &
+  d3.SimulationLinkDatum<ForceNode> & {
+    source: string | ForceNode;
+    target: string | ForceNode;
+  };
+
+function nodeRadius(node: GraphNode) {
+  if (node.node_type === "source") {
+    return 14;
+  }
+  if (node.node_type === "wiki_page") {
+    return 18;
+  }
+  return 16;
+}
+
+function nodeColor(node: GraphNode) {
+  if (node.node_type === "source") {
+    return "#0f766e";
+  }
+  if (node.node_type === "wiki_page") {
+    return "#2563eb";
+  }
+  return communityColor(node.node_metadata?.community_id);
+}
+
+function nodeInitial(node: GraphNode) {
+  if (node.node_type === "source") {
+    return "S";
+  }
+  if (node.node_type === "wiki_page") {
+    return "W";
+  }
+  return node.node_type.slice(0, 1).toUpperCase();
+}
+
+function nodeOpacity(node: GraphNode, selectedNodeId: string | null, selectedNeighborIds: Set<string>) {
+  if (!selectedNodeId || node.id === selectedNodeId || selectedNeighborIds.has(node.id)) {
+    return 1;
+  }
+  return 0.24;
+}
+
+function nodeHaloColor(node: GraphNode, selectedNodeId: string | null, selectedNeighborIds: Set<string>) {
+  if (node.id === selectedNodeId) {
+    return "#dbeafe";
+  }
+  if (selectedNeighborIds.has(node.id)) {
+    return "#ccfbf1";
+  }
+  return "#e2e8f0";
+}
+
+function nodeHaloOpacity(node: GraphNode, selectedNodeId: string | null, selectedNeighborIds: Set<string>) {
+  if (!selectedNodeId) {
+    return 0.22;
+  }
+  if (node.id === selectedNodeId || selectedNeighborIds.has(node.id)) {
+    return 0.82;
+  }
+  return 0.06;
+}
+
+function linkSource(edge: ForceLink) {
+  return typeof edge.source === "string" ? ({ x: 0, y: 0 } as ForceNode) : edge.source;
+}
+
+function linkTarget(edge: ForceLink) {
+  return typeof edge.target === "string" ? ({ x: 0, y: 0 } as ForceNode) : edge.target;
+}
+
+function linkColor(edge: ForceLink, selectedNodeId: string | null) {
+  if (!selectedNodeId) {
+    return edge.edge_type === "same_type" ? "#94a3b8" : "#0f766e";
+  }
+  return edge.source_node_id === selectedNodeId || edge.target_node_id === selectedNodeId ? "#0f766e" : "#cbd5e1";
+}
+
+function linkOpacity(edge: ForceLink, selectedNodeId: string | null) {
+  if (!selectedNodeId) {
+    return 0.48;
+  }
+  return edge.source_node_id === selectedNodeId || edge.target_node_id === selectedNodeId ? 0.9 : 0.12;
 }
 
 function communityColor(value: unknown) {

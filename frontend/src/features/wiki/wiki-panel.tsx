@@ -1,9 +1,15 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Plus, Save, Trash2 } from "lucide-react";
+import { BookOpen, Plus, RotateCw, Save, Trash2 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { createWikiPage, deleteWikiPage, listWikiPages, updateWikiPage } from "./api";
+import {
+  createExistingWikiPageIngestTask,
+  createWikiPageIngestTask,
+  deleteWikiPage,
+  listWikiPages,
+  updateWikiPageIngestTask,
+} from "./api";
 import { WikiPage, WikiPageInput } from "./types";
 
 const emptyPage: WikiPageInput = {
@@ -73,13 +79,23 @@ export function WikiPanel({
   const saveMutation = useMutation({
     mutationFn: (input: WikiPageInput) =>
       isCreating || !selectedPage
-        ? createWikiPage(projectId, input)
-        : updateWikiPage(selectedPage.id, input),
-    onSuccess: (page) => {
+        ? createWikiPageIngestTask(projectId, input)
+        : updateWikiPageIngestTask(selectedPage.id, input),
+    onSuccess: ({ page }) => {
       queryClient.invalidateQueries({ queryKey: ["wiki-pages", projectId] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
       setSelectedPageId(page.id);
       setIsCreating(false);
+    },
+  });
+
+  const ingestMutation = useMutation({
+    mutationFn: createExistingWikiPageIngestTask,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["wiki-pages", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 
@@ -108,16 +124,17 @@ export function WikiPanel({
   const error =
     saveMutation.error instanceof Error
       ? saveMutation.error.message
+      : ingestMutation.error instanceof Error
+        ? ingestMutation.error.message
       : deleteMutation.error instanceof Error
         ? deleteMutation.error.message
         : null;
 
   return (
-    <section id="wiki-panel" className="overflow-hidden rounded border border-[#d8e0e7] bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7ee] px-4 py-3">
+    <section id="wiki-panel" className="min-h-full overflow-hidden bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7ee] px-5 py-4">
         <div>
-          <h3 className="text-sm font-semibold text-[#0d1720]">Wiki 页面</h3>
-          <p className="mt-0.5 text-xs text-[#66768a]">编辑 Markdown 页面，后续会接搜索和问答。</p>
+          <h3 className="text-base font-semibold text-[#0d1720]">Wiki 页面</h3>
         </div>
         <button
           className="inline-flex h-8 items-center gap-2 rounded border border-[#cfd8e3] px-3 text-sm text-[#0d1720] hover:bg-[#f3f6f8]"
@@ -231,6 +248,17 @@ export function WikiPanel({
                       }}
                     >
                       取消
+                    </button>
+                  ) : null}
+                  {selectedPage && !isCreating ? (
+                    <button
+                      className="inline-flex h-8 items-center gap-2 rounded border border-[#cfd8e3] px-3 text-sm text-[#0d1720] hover:bg-[#f3f6f8] disabled:opacity-50"
+                      type="button"
+                      disabled={ingestMutation.isPending}
+                      onClick={() => ingestMutation.mutate(selectedPage.id)}
+                    >
+                      <RotateCw className="h-4 w-4" aria-hidden="true" />
+                      {ingestMutation.isPending ? "摄入中" : "重新摄入"}
                     </button>
                   ) : null}
                   {selectedPage && !isCreating ? (

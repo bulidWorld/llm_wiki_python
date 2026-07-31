@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     storage_root: Path = Field(default=Path("../storage"))
 
     llm_api_key: str | None = None
+    anthropic_api_key: str | None = None
+    anthropic_base_url: str | None = None
+    claude_model: str = "claude-sonnet-5"
+    claude_max_tokens: int = Field(default=2048, ge=1)
+    claude_temperature: float = Field(default=0.2, ge=0, le=1)
+    claude_timeout_seconds: float = Field(default=60.0, gt=0)
     embedding_api_key: str | None = None
     embedding_api_base_url: str | None = None
     embedding_model: str = "local-hash-embedding"
@@ -23,6 +29,14 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 50
     allowed_file_types: str = ".pdf,.docx,.xlsx,.md,.txt,.html,.png,.jpg,.jpeg"
     worker_concurrency: int = 2
+    research_search_api_url: str | None = None
+    research_search_api_key: str | None = None
+    research_max_results: int = 5
+    research_fetch_timeout_seconds: int = 12
+    research_max_fetch_bytes: int = 5 * 1024 * 1024
+    pdf_parser_api_url: str | None = None
+    pdf_parser_api_key: str | None = None
+    pdf_parser_timeout_seconds: int = 600
 
     log_level: str = "INFO"
     cors_origins: str = "*"

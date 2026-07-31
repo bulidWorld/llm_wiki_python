@@ -83,11 +83,10 @@ export function ReviewPanel({ projectId }: { projectId: string }) {
           : null;
 
   return (
-    <section className="overflow-hidden rounded border border-[#d8e0e7] bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7ee] px-4 py-3">
+    <section className="min-h-full overflow-hidden bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7ee] px-5 py-4">
         <div>
-          <h3 className="text-sm font-semibold text-[#0d1720]">审核队列</h3>
-          <p className="mt-0.5 text-xs text-[#66768a]">处理低置信度、缺引用和结构问题。</p>
+          <h3 className="text-base font-semibold text-[#0d1720]">审核队列</h3>
         </div>
         <button
           className="inline-flex h-8 items-center gap-2 rounded border border-[#cfd8e3] px-3 text-sm text-[#0d1720] hover:bg-[#f3f6f8] disabled:cursor-not-allowed disabled:opacity-60"

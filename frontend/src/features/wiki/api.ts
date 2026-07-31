@@ -13,10 +13,30 @@ export function createWikiPage(projectId: string, input: WikiPageInput) {
   });
 }
 
+export function createWikiPageIngestTask(projectId: string, input: WikiPageInput) {
+  return apiRequest<{ page: WikiPage; task: Task }>(`/projects/${projectId}/wiki/pages/ingest-task`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export function updateWikiPage(pageId: string, input: Partial<WikiPageInput>) {
   return apiRequest<WikiPage>(`/wiki/pages/${pageId}`, {
     method: "PUT",
     body: JSON.stringify(input),
+  });
+}
+
+export function updateWikiPageIngestTask(pageId: string, input: Partial<WikiPageInput>) {
+  return apiRequest<{ page: WikiPage; task: Task }>(`/wiki/pages/${pageId}/ingest-task`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function createExistingWikiPageIngestTask(pageId: string) {
+  return apiRequest<Task>(`/wiki/pages/${pageId}/ingest-task`, {
+    method: "POST",
   });
 }
 

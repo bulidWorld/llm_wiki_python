@@ -14,6 +14,7 @@ TEST_STORAGE.mkdir(parents=True, exist_ok=True)
 
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB}"
 os.environ["STORAGE_ROOT"] = str(TEST_STORAGE)
+os.environ.pop("ANTHROPIC_API_KEY", None)
 
 from app.db.init_db import init_db  # noqa: E402
 from app.db.session import Base, engine  # noqa: E402

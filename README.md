@@ -45,6 +45,18 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 默认使用 SQLite：`backend/llm_wiki.db`。
 
+### Claude 配置
+
+聊天问答可通过 Anthropic Python SDK 调用 Claude。复制环境变量模板后设置：
+
+```bash
+ANTHROPIC_API_KEY=<your-api-key>
+CLAUDE_MODEL=claude-sonnet-5
+```
+
+`ANTHROPIC_BASE_URL`、`CLAUDE_MAX_TOKENS`、`CLAUDE_TEMPERATURE` 和
+`CLAUDE_TIMEOUT_SECONDS` 可按需覆盖。未配置密钥时，聊天接口继续使用本地确定性检索答案。
+
 ## 本地前端
 
 ```bash
@@ -73,6 +85,8 @@ http://<server-ip>:8000/api
 
 ## Docker Compose
 
+开发模式：
+
 ```bash
 cp .env.example .env
 docker compose up --build
@@ -85,6 +99,48 @@ Frontend: http://localhost:3000
 Backend:  http://localhost:8000
 API Docs: http://localhost:8000/docs
 ```
+
+## 一键部署
+
+空白 Linux 环境推荐使用生产部署脚本。脚本会检查并安装 Docker / Docker Compose，生成 `.env`，构建镜像，启动 PostgreSQL、Redis、Backend、Frontend，并等待健康检查通过。
+
+```bash
+PUBLIC_HOST=<server-ip-or-domain> ./scripts/deploy.sh
+```
+
+常用环境变量：
+
+```bash
+PUBLIC_HOST=example.com
+FRONTEND_PORT=3000
+BACKEND_PORT=8000
+POSTGRES_PASSWORD=<strong-password>
+FORCE_ENV=1
+```
+
+部署完成后访问：
+
+```text
+Frontend: http://<server-ip-or-domain>:3000
+Backend:  http://<server-ip-or-domain>:8000/api
+API Docs: http://<server-ip-or-domain>:8000/docs
+```
+
+常用运维命令：
+
+```bash
+docker compose --env-file .env -f docker-compose.prod.yml ps
+docker compose --env-file .env -f docker-compose.prod.yml logs -f backend
+docker compose --env-file .env -f docker-compose.prod.yml up -d --build
+docker compose --env-file .env -f docker-compose.prod.yml down
+```
+
+说明：
+
+- 生产 compose 不挂载源码，前端使用 `next build` + `next start`。
+- 上传文件和解析产物保存在宿主机 `storage/`。
+- PostgreSQL 和 Redis 使用 Docker volume 持久化。
+- PDF 解析通过远程 HTTP 接口完成，生产环境需要配置 `PDF_PARSER_API_URL`。
 
 ## API
 

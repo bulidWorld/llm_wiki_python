@@ -13,16 +13,18 @@ from app.schemas.chat import (
     MessageCitationRead,
     MessageRead,
 )
+from app.services.claude_service import ClaudeService
 from app.services.context_builder import ContextBuilder, ContextItem
 from app.services.operation_log_service import OperationLogService
 from app.services.project_service import ProjectService
 
 
 class ChatService:
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, claude: ClaudeService | None = None) -> None:
         self.db = db
         self.logs = OperationLogService(db)
         self.context = ContextBuilder(db)
+        self.claude = claude or ClaudeService()
 
     def create_conversation(self, project_id: str, data: ConversationCreate) -> Conversation:
         ProjectService(self.db).get_project(project_id)
@@ -107,14 +109,14 @@ class ChatService:
         self.db.flush()
 
         context_items = self.context.build(conversation.project_id, question, limit=limit)
-        answer = build_answer(question, context_items)
+        answer, answer_metadata = self._answer(question, context_items)
         assistant_message = Message(
             conversation_id=conversation.id,
             role="assistant",
             content=answer,
             message_metadata={
                 "context_count": len(context_items),
-                "mode": "deterministic_retrieval_answer",
+                **answer_metadata,
             },
         )
         self.db.add(assistant_message)
@@ -156,6 +158,17 @@ class ChatService:
             user_message=serialize_message(user_message, []),
             assistant_message=serialize_message(assistant_message, citations),
         )
+
+    def _answer(self, question: str, context_items: list[ContextItem]) -> tuple[str, dict]:
+        if self.claude.enabled and context_items:
+            result = self.claude.answer(question, context_items)
+            return result.content, {
+                "mode": "claude_retrieval_answer",
+                "model": result.model,
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+            }
+        return build_answer(question, context_items), {"mode": "deterministic_retrieval_answer"}
 
     def _citations_by_message(self, message_ids: set[str]) -> dict[str, list[MessageCitation]]:
         if not message_ids:

@@ -19,11 +19,30 @@ class WikiChunk:
 class ChunkService:
     def chunk_page(self, page: WikiPage) -> list[WikiChunk]:
         text = normalize_markdown(page.content_md)
-        if not text:
+        summary = page.frontmatter.get("summary") if isinstance(page.frontmatter, dict) else None
+        if not text and not summary:
             return []
 
-        sections = split_by_heading(text)
         chunks: list[WikiChunk] = []
+        if isinstance(summary, str) and summary.strip():
+            chunks.append(
+                WikiChunk(
+                    chunk_index=0,
+                    title=f"{page.title} 摘要",
+                    text=summary.strip(),
+                    metadata={
+                        "page_id": page.id,
+                        "path": page.path,
+                        "title": page.title,
+                        "section_title": "摘要",
+                        "page_type": page.page_type,
+                        "source_ids": page.source_ids or [],
+                        "chunk_kind": "summary",
+                    },
+                )
+            )
+
+        sections = split_by_heading(text)
         for section_title, section_text in sections:
             for piece in split_long_text(section_text):
                 stripped = piece.strip()
@@ -41,6 +60,7 @@ class ChunkService:
                             "section_title": section_title or page.title,
                             "page_type": page.page_type,
                             "source_ids": page.source_ids or [],
+                            "chunk_kind": "content",
                         },
                     )
                 )

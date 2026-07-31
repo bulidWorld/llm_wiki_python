@@ -1,6 +1,6 @@
 # Feature Completion History
 
-更新时间：2026-06-11
+更新时间：2026-06-12
 
 ## 记录口径
 
@@ -101,8 +101,12 @@
 - `backend/Dockerfile`。
 - `frontend/Dockerfile`。
 - `.env.example`。
+- 生产部署 Compose：`docker-compose.prod.yml`。
+- 一键部署脚本：`scripts/deploy.sh`。
+- Docker 构建忽略文件：`.dockerignore`、`backend/.dockerignore`、`frontend/.dockerignore`。
 - storage 目录结构。
 - README 本地启动说明。
+- README 一键部署说明和常用运维命令。
 - 结构化日志。
 - request id。
 - 统一错误响应。
@@ -128,7 +132,8 @@
 - HTML 正文提取。
 - DOCX 解析。
 - XLSX 解析。
-- PDF 解析。
+- PDF 文本层解析。
+- PDF 空文本层时调用外部API。
 - 图片文件基础占位解析。
 - 解析接口。
 - 解析结果查看接口。
@@ -149,7 +154,7 @@
 - 图片 caption 生成。
 - 图片 caption 缓存。
 - 表格更完整的结构化元数据。
-- OCR fallback。
+- OCR 解析质量评估和人工校正 UI。
 
 当前状态：部分完成。
 
@@ -484,7 +489,7 @@
 
 待完成内容：
 
-- LLM Ingest / Graph Build / Deep Research 自动生成审核项。
+- LLM Ingest / Graph Build 自动生成审核项。
 - review_item_actions 历史表。
 - merge 动作的目标对象校验和实际合并逻辑。
 - 审核项批量处理。
@@ -497,11 +502,51 @@
 
 当前状态：部分完成，人工审核队列第一版可用。
 
-## 未开始
-
 ### `4-1.deep_research`
 
-尚未实现外部搜索、网页抓取、research task。
+已完成内容：
+
+- `ResearchTask` 数据模型：`research_tasks`。
+- Research Task 创建、列表、详情 API。
+- Research Task 运行 API。
+- `deep_research` 任务类型接入统一 Task / Worker runner。
+- Search provider 抽象，支持 query 中直接提供 URL，预留 JSON 搜索 API 配置。
+- Web fetcher 首版，使用标准库抓取 HTML。
+- Content extractor 首版，使用 BeautifulSoup 清洗标题、正文、canonical、author、published_at。
+- 抓取网页保存为 external HTML source。
+- external source 复用现有 ParseService 解析为 ParsedDocument。
+- 单条网页抓取失败不会中断整个 research task。
+- 全部候选失败时 research task / worker task 保存失败原因。
+- 研究完成后自动生成 `knowledge_gap` review item，关联外部 source。
+- 前端 Deep Research 面板。
+- 前端研究任务创建、运行、状态和抓取结果摘要。
+- 前端运行后刷新任务、资料、审核队列和项目统计。
+- `.env.example` 增加 Deep Research 搜索 API 和抓取超时配置示例。
+
+已实现 API：
+
+- `POST /api/projects/{project_id}/research-tasks`
+- `GET /api/projects/{project_id}/research-tasks`
+- `GET /api/research-tasks/{research_task_id}`
+- `POST /api/research-tasks/{research_task_id}/run`
+
+待完成内容：
+
+- Tavily / SerpApi / SearXNG 等正式搜索 provider 适配。
+- Playwright 动态网页抓取。
+- Robots / rate limit / allowlist 安全策略。
+- 外部资料自动进入 LLM ingest 并生成补充 Wiki 页面。
+- 自动发现知识空白、冲突观点和薄弱页面。
+- 研究结果批量审核和更细粒度进度。
+
+验证：
+
+- 后端测试覆盖研究任务创建、外部 source 创建、网页解析、审核项生成、抓取失败记录、运行 API 创建 worker task。
+- 前端构建通过。
+
+当前状态：部分完成，Deep Research 首版可用。
+
+## 未开始
 
 ### `4-2.mcp_server`
 
@@ -553,13 +598,37 @@
 重建 / 查看知识图谱关系
   ↓
 创建 / 筛选 / 处理审核项
+  ↓
+围绕 URL / Query 创建 Deep Research 任务
+  ↓
+抓取外部网页并生成 external source / review item
 ```
 
 ## 最近验证记录
 
 最近一次验证：
 
-- 后端：`uv run --extra dev pytest`
-- 结果：`21 passed`
+- 后端：`backend/.venv/bin/python -m pytest backend/tests -q`
+- 结果：`26 passed, 3 warnings`
 - 前端：`npm run build`
 - 结果：通过
+
+## 2026-06-12 PDF 解析远程化
+
+已完成：
+
+- 移除后端本地 PDF 文本层解析和 Docling CLI OCR fallback 代码路径。
+- PDF 解析器改为调用远程 HTTP 接口，后端以 `multipart/form-data` 的 `file` 字段上传 PDF。
+- 新增配置：
+  - `PDF_PARSER_API_URL`
+  - `PDF_PARSER_API_KEY`
+  - `PDF_PARSER_TIMEOUT_SECONDS`
+- 远程接口响应兼容 `markdown` / `markdown_content`、`text` / `text_content`、`pages`、`metadata`、`parser` 等字段。
+- 移除后端运行依赖中的 `pymupdf` 和 `docling` 可选依赖入口。
+- Dockerfile 不再安装 Tesseract / Docling OCR 依赖。
+- 功能测试手册已改为远程 PDF 解析接口测试说明。
+
+最近验证：
+
+- 后端：`backend/.venv/bin/python -m pytest backend/tests/test_parsing.py -q`
+- 结果：`4 passed, 1 warning`

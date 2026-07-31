@@ -1,0 +1,6 @@
+.venv
+.test-data
+__pycache__
+**/__pycache__
+*.pyc
+llm_wiki.db

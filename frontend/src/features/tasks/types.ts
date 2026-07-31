@@ -1,4 +1,20 @@
 export type TaskStatus = "pending" | "running" | "success" | "failed" | "cancelled";
+export type TaskStageStatus = "pending" | "running" | "success" | "failed" | "cancelled" | "skipped";
+
+export type TaskTimelineStage = {
+  id: string;
+  label: string;
+  status: TaskStageStatus;
+  message?: string | null;
+  detail?: Record<string, unknown> | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+};
+
+export type TaskPayload = Record<string, unknown> & {
+  current_stage?: string;
+  timeline?: TaskTimelineStage[];
+};
 
 export type Task = {
   id: string;
@@ -8,7 +24,7 @@ export type Task = {
   status: TaskStatus;
   progress: number;
   message: string | null;
-  payload: Record<string, unknown> | null;
+  payload: TaskPayload | null;
   result: Record<string, unknown> | null;
   error_message: string | null;
   created_at: string;

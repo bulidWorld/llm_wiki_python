@@ -9,10 +9,12 @@ from app.models import (  # noqa: F401
     operation_log,
     parsed_document,
     project,
+    research_task,
     review_item,
     source,
     task,
     wiki_page,
+    wiki_page_version,
 )
 
 

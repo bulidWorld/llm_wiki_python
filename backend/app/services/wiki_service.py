@@ -9,6 +9,7 @@ from starlette import status
 from app.core.errors import AppError
 from app.models.parsed_document import ParsedDocument
 from app.models.source import Source
+from app.models.task import Task
 from app.models.wiki_page import WikiPage
 from app.schemas.wiki import WikiPageCreate, WikiPageUpdate
 from app.services.operation_log_service import OperationLogService
@@ -16,6 +17,7 @@ from app.services.parse_service import ParseService
 from app.services.project_service import ProjectService
 from app.services.embedding_index_service import EmbeddingIndexService
 from app.services.graph_builder import GraphBuilder
+from app.services.task_service import TASK_TYPE_INGEST_WIKI_PAGE, TaskService
 from app.utils.content_hash import sha256_text
 
 
@@ -78,6 +80,69 @@ class WikiService:
         self.db.refresh(page)
         return page
 
+    def create_page_ingest_task(self, page: WikiPage) -> Task:
+        return TaskService(self.db).create_task(
+            project_id=page.project_id,
+            task_type=TASK_TYPE_INGEST_WIKI_PAGE,
+            payload={
+                "page_id": page.id,
+                "current_stage": "pending",
+                "timeline": wiki_ingest_timeline(),
+            },
+            message="等待摄入 Wiki 页面",
+        )
+
+    def create_page_without_ingest(
+        self,
+        project_id: str,
+        data: WikiPageCreate,
+        created_by: str = "user",
+    ) -> WikiPage:
+        ProjectService(self.db).get_project(project_id)
+        page = WikiPage(
+            project_id=project_id,
+            path=data.path,
+            title=data.title,
+            page_type=data.page_type,
+            content_md=data.content_md,
+            frontmatter=data.frontmatter or {},
+            source_ids=data.source_ids,
+            content_hash=sha256_text(data.content_md),
+            created_by=created_by,
+        )
+        self.db.add(page)
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise AppError(
+                code="WIKI_PATH_EXISTS",
+                message="Wiki 页面路径已存在",
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"path": data.path},
+            ) from exc
+
+        self.logs.record(
+            action="wiki.create",
+            target_type="wiki_page",
+            target_id=page.id,
+            project_id=project_id,
+            detail={"path": page.path, "page_type": page.page_type, "ingest": "queued"},
+        )
+        self.db.commit()
+        self.db.refresh(page)
+        return page
+
+    def create_page_and_create_ingest_task(
+        self,
+        project_id: str,
+        data: WikiPageCreate,
+        created_by: str = "user",
+    ) -> tuple[WikiPage, Task]:
+        page = self.create_page_without_ingest(project_id, data, created_by=created_by)
+        task = self.create_page_ingest_task(page)
+        return page, task
+
     def update_page(self, page_id: str, data: WikiPageUpdate) -> WikiPage:
         page = self.get_page(page_id)
         update_data = data.model_dump(exclude_unset=True)
@@ -107,6 +172,44 @@ class WikiService:
             ) from exc
         self.db.refresh(page)
         return page
+
+    def update_page_without_ingest(self, page_id: str, data: WikiPageUpdate) -> WikiPage:
+        page = self.get_page(page_id)
+        update_data = data.model_dump(exclude_unset=True)
+        for key, value in update_data.items():
+            setattr(page, key, value)
+        if "content_md" in update_data and page.content_md is not None:
+            page.content_hash = sha256_text(page.content_md)
+            if isinstance(page.frontmatter, dict) and page.frontmatter.get("summary"):
+                frontmatter = dict(page.frontmatter)
+                frontmatter.pop("summary", None)
+                frontmatter.pop("summary_source", None)
+                frontmatter.pop("summary_updated_at", None)
+                page.frontmatter = frontmatter
+        self.logs.record(
+            action="wiki.update",
+            target_type="wiki_page",
+            target_id=page.id,
+            project_id=page.project_id,
+            detail={"fields": sorted(update_data.keys()), "ingest": "queued"},
+        )
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise AppError(
+                code="WIKI_PATH_EXISTS",
+                message="Wiki 页面路径已存在",
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"path": page.path},
+            ) from exc
+        self.db.refresh(page)
+        return page
+
+    def update_page_and_create_ingest_task(self, page_id: str, data: WikiPageUpdate) -> tuple[WikiPage, Task]:
+        page = self.update_page_without_ingest(page_id, data)
+        task = self.create_page_ingest_task(page)
+        return page, task
 
     def delete_page(self, page_id: str) -> WikiPage:
         page = self.get_page(page_id)
@@ -214,3 +317,15 @@ def build_source_page_content(source: Source, parsed_document: ParsedDocument) -
 def slugify(value: str) -> str:
     normalized = re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]+", "-", value.strip()).strip("-")
     return normalized.lower()
+
+
+def wiki_ingest_timeline() -> list[dict]:
+    return [
+        {"id": "load_page", "label": "读取页面", "status": "pending", "message": "等待读取 Wiki 页面"},
+        {"id": "summarize", "label": "页面摘要", "status": "pending", "message": "等待生成摘要"},
+        {"id": "save_metadata", "label": "保存元信息", "status": "pending", "message": "等待保存摘要元信息"},
+        {"id": "create_version", "label": "版本记录", "status": "pending", "message": "等待记录页面版本"},
+        {"id": "quality_check", "label": "质量检查", "status": "pending", "message": "等待检查页面质量"},
+        {"id": "build_embeddings", "label": "语义索引", "status": "pending", "message": "等待重建 embedding"},
+        {"id": "rebuild_graph", "label": "知识图谱", "status": "pending", "message": "等待重建图谱"},
+    ]

@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette import status
@@ -24,6 +26,8 @@ TASK_TYPE_GENERATE_WIKI = "generate_wiki"
 TASK_TYPE_EXTRACT_IMAGES = "extract_images"
 TASK_TYPE_BUILD_EMBEDDINGS = "build_embeddings"
 TASK_TYPE_REBUILD_PROJECT_EMBEDDINGS = "rebuild_project_embeddings"
+TASK_TYPE_DEEP_RESEARCH = "deep_research"
+TASK_TYPE_INGEST_WIKI_PAGE = "ingest_wiki_page"
 
 SUPPORTED_TASK_TYPES = {
     TASK_TYPE_PARSE_SOURCE,
@@ -32,6 +36,8 @@ SUPPORTED_TASK_TYPES = {
     TASK_TYPE_EXTRACT_IMAGES,
     TASK_TYPE_BUILD_EMBEDDINGS,
     TASK_TYPE_REBUILD_PROJECT_EMBEDDINGS,
+    TASK_TYPE_DEEP_RESEARCH,
+    TASK_TYPE_INGEST_WIKI_PAGE,
 }
 
 
@@ -119,6 +125,11 @@ class TaskService:
         task = self.get_task(task_id)
         if task.status in FINAL_TASK_STATUSES:
             return task
+        task.payload = mark_current_stage_terminal(
+            task.payload,
+            status_value="cancelled",
+            message="已取消",
+        )
         task.status = TASK_STATUS_CANCELLED
         task.progress = min(task.progress, 99)
         task.message = "已取消"
@@ -163,6 +174,66 @@ class TaskService:
         self.db.refresh(task)
         return task
 
+    def update_stage(
+        self,
+        task_id: str,
+        *,
+        stage_id: str,
+        status_value: str,
+        message: str | None = None,
+        progress: int | None = None,
+        detail: dict | None = None,
+    ) -> Task:
+        task = self.get_task(task_id)
+        if task.status == TASK_STATUS_CANCELLED:
+            return task
+
+        payload = dict(task.payload or {})
+        timeline = list(payload.get("timeline") or [])
+        updated_timeline: list[dict] = []
+        now = datetime.now(timezone.utc).isoformat()
+        found = False
+        for stage in timeline:
+            item = dict(stage)
+            if item.get("id") == stage_id:
+                found = True
+                item["status"] = status_value
+                if message is not None:
+                    item["message"] = message
+                if detail is not None:
+                    item["detail"] = detail
+                if status_value == "running" and not item.get("started_at"):
+                    item["started_at"] = now
+                if status_value in {"success", "failed", "cancelled", "skipped"}:
+                    item["finished_at"] = now
+            updated_timeline.append(item)
+
+        if not found:
+            item = {
+                "id": stage_id,
+                "label": stage_id,
+                "status": status_value,
+                "message": message,
+                "detail": detail or {},
+            }
+            if status_value == "running":
+                item["started_at"] = now
+            if status_value in {"success", "failed", "cancelled", "skipped"}:
+                item["finished_at"] = now
+            updated_timeline.append(item)
+
+        payload["timeline"] = updated_timeline
+        payload["current_stage"] = stage_id
+        task.payload = payload
+        if progress is not None:
+            task.progress = max(0, min(progress, 99))
+        if message is not None:
+            task.message = message
+        task.status = TASK_STATUS_RUNNING
+        self.db.commit()
+        self.db.refresh(task)
+        return task
+
     def mark_success(
         self,
         task_id: str,
@@ -199,6 +270,11 @@ class TaskService:
         task = self.get_task(task_id)
         if task.status == TASK_STATUS_CANCELLED:
             return task
+        task.payload = mark_current_stage_terminal(
+            task.payload,
+            status_value="failed",
+            message=error_message,
+        )
         task.status = TASK_STATUS_FAILED
         task.progress = min(task.progress, 99)
         task.message = message
@@ -228,3 +304,30 @@ class TaskService:
             .select_from(Task)
             .where(Task.project_id == project_id, Task.status.in_(ACTIVE_TASK_STATUSES))
         ) or 0
+
+
+def mark_current_stage_terminal(
+    payload: dict | None,
+    *,
+    status_value: str,
+    message: str,
+) -> dict | None:
+    if not payload:
+        return payload
+    next_payload = dict(payload)
+    current_stage = next_payload.get("current_stage")
+    timeline = next_payload.get("timeline")
+    if not current_stage or not isinstance(timeline, list):
+        return payload
+
+    now = datetime.now(timezone.utc).isoformat()
+    next_timeline: list[dict] = []
+    for stage in timeline:
+        item = dict(stage)
+        if item.get("id") == current_stage and item.get("status") == "running":
+            item["status"] = status_value
+            item["message"] = message
+            item["finished_at"] = now
+        next_timeline.append(item)
+    next_payload["timeline"] = next_timeline
+    return next_payload
